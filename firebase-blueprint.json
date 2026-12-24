@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and personal AI assistant settings. Email is owner/admin readable.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "proTier": {
+          "type": "string",
+          "enum": ["simple", "difficult", "extra"]
+        },
+        "defaultMode": {
+          "type": "string",
+          "enum": ["normal", "deep_research", "learning", "quran", "geography", "math", "science", "creative", "coding", "exam_prep"]
+        },
+        "defaultLanguage": {
+          "type": "string",
+          "enum": ["auto", "en", "ml", "ar", "hi", "ur"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "ttsVoice": {
+          "type": "string",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "responseStyle": {
+          "type": "string",
+          "enum": ["concise", "balanced", "detailed"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "proTier", "defaultMode", "defaultLanguage", "theme", "ttsVoice", "responseStyle", "createdAt", "updatedAt"]
+    },
+    "ProRequest": {
+      "title": "ProRequest",
+      "description": "A user application requesting Pro Mode tier promotion, reviewed by admin mhdanshadvpdhdc@gmail.com.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "requestedTier": { "type": "string", "enum": ["simple", "difficult", "extra"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "userName", "requestedTier", "note", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A persistent AI chat session owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "deep_research", "learning", "quran", "geography", "math", "science", "creative", "coding", "exam_prep"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["auto", "en", "ml", "ar", "hi", "ur"]
+        },
+        "pinned": { "type": "boolean" },
+        "messageCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string", "maxLength": 220 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "mode", "language", "pinned", "messageCount", "lastMessagePreview", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual message belonging to a parent conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "maxLength": 30000 },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "deep_research", "learning", "quran", "geography", "math", "science", "creative", "coding", "exam_prep"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["auto", "en", "ml", "ar", "hi", "ur"]
+        },
+        "reasoningDepth": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh"]
+        },
+        "webSearchUsed": { "type": "boolean" },
+        "attachmentNames": { "type": "array" },
+        "sourceLinks": { "type": "array" },
+        "imagePrompt": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "conversationId", "role", "content", "mode", "language", "reasoningDepth", "webSearchUsed", "attachmentNames", "sourceLinks", "imagePrompt", "createdAt"]
+    },
+    "SharedSnapshot": {
+      "title": "SharedSnapshot",
+      "description": "Publicly readable snapshot created only when the user explicitly shares an AI answer.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 30000 },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "deep_research", "learning", "quran", "geography", "math", "science", "creative", "coding", "exam_prep"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "question", "answer", "mode", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner/admin user profile, preferences, and assigned Pro tier."
+    },
+    "/proRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ProRequest" },
+      "description": "Pro Mode upgrade requests sent by users for review by admin mhdanshadvpdhdc@gmail.com."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User chat conversations shown in Recent history."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside each conversation, gated by parent ownership."
+    },
+    "/sharedSnapshots/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedSnapshot" },
+      "description": "Shared read-only Q&A snapshots with no PII."
+    }
+  }
+}

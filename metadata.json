@@ -1,0 +1,6 @@
+{
+  "name": "Hikmah AI",
+  "description": "All-in-one multilingual AI assistant with Google sign-in, Quran and Islamic references, deep research, web search, math solver, coding assistant, voice I/O, and document analysis.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

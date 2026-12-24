@@ -1,0 +1,167 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "katex/dist/katex.min.css";
+
+@theme {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-arabic: "Amiri", "Noto Naskh Arabic", serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.font-arabic-script {
+  font-family: var(--font-arabic);
+  line-height: 1.95;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Markdown & prose typography */
+.ai-prose {
+  font-size: 0.95rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.ai-prose > *:first-child {
+  margin-top: 0;
+}
+
+.ai-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.ai-prose p {
+  margin: 0.75rem 0;
+}
+
+.ai-prose h1,
+.ai-prose h2,
+.ai-prose h3,
+.ai-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.3;
+}
+
+.ai-prose h1 { font-size: 1.35rem; }
+.ai-prose h2 { font-size: 1.18rem; }
+.ai-prose h3 { font-size: 1.05rem; }
+
+.ai-prose ul,
+.ai-prose ol {
+  margin: 0.65rem 0;
+  padding-left: 1.4rem;
+}
+
+.ai-prose ul { list-style-type: disc; }
+.ai-prose ol { list-style-type: decimal; }
+.ai-prose li { margin: 0.28rem 0; }
+
+.ai-prose blockquote {
+  margin: 0.9rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  background: rgba(15, 118, 110, 0.05);
+}
+
+.dark .ai-prose blockquote {
+  border-color: rgba(45, 212, 191, 0.2);
+  background: rgba(45, 212, 191, 0.06);
+}
+
+.ai-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+  font-size: 0.875rem;
+}
+
+.ai-prose th,
+.ai-prose td {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  text-align: left;
+}
+
+.ai-prose th {
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.ai-prose hr {
+  margin: 1.25rem 0;
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.ai-prose a {
+  color: #0f766e;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dark .ai-prose a {
+  color: #2dd4bf;
+}
+
+.ai-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.35rem;
+  background: rgba(148, 163, 184, 0.18);
+}
+
+.ai-prose pre {
+  margin: 0.9rem 0;
+  padding: 0.95rem 1.05rem;
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  background: #0f172a;
+  color: #f1f5f9;
+  border: 1px solid #1e293b;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.katex-display {
+  overflow-x: auto;
+  padding: 0.35rem 0;
+}

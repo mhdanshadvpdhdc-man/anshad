@@ -1,0 +1,286 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'mhdanshadvpdhdc@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProTier(tier) {
+      return tier in ['simple', 'difficult', 'extra'];
+    }
+
+    function isValidMode(mode) {
+      return mode in [
+        'normal', 'deep_research', 'learning', 'quran', 'geography',
+        'math', 'science', 'creative', 'coding', 'exam_prep'
+      ];
+    }
+
+    function isValidLanguage(lang) {
+      return lang in ['auto', 'en', 'ml', 'ar', 'hi', 'ur'];
+    }
+
+    function isValidTheme(theme) {
+      return theme in ['light', 'dark', 'system'];
+    }
+
+    function isValidVoice(voice) {
+      return voice in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+    }
+
+    function isValidResponseStyle(style) {
+      return style in ['concise', 'balanced', 'detailed'];
+    }
+
+    function isValidReasoningDepth(depth) {
+      return depth in ['low', 'medium', 'high', 'xhigh'];
+    }
+
+    function isValidStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 200));
+    }
+
+    function isValidSourceList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || (arr[0] is map && arr[0].keys().hasAll(['title', 'url']) && arr[0].keys().hasOnly(['title', 'url']) && arr[0].title is string && arr[0].title.size() <= 200 && arr[0].url is string && arr[0].url.size() <= 600));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('proTier' in data) || isValidProTier(data.proTier))
+        && isValidMode(data.defaultMode)
+        && isValidLanguage(data.defaultLanguage)
+        && isValidTheme(data.theme)
+        && isValidVoice(data.ttsVoice)
+        && isValidResponseStyle(data.responseStyle)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProRequest(data) {
+      return data.userId is string
+        && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && isValidProTier(data.requestedTier)
+        && data.note is string && data.note.size() <= 500
+        && data.status in ['pending', 'approved', 'declined']
+        && data.adminNote is string && data.adminNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && isValidMode(data.mode)
+        && isValidLanguage(data.language)
+        && data.pinned is bool
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 220
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, conversationId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.conversationId is string && data.conversationId == conversationId
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() <= 30000
+        && isValidMode(data.mode)
+        && isValidLanguage(data.language)
+        && isValidReasoningDepth(data.reasoningDepth)
+        && data.webSearchUsed is bool
+        && isValidStringList(data.attachmentNames, 5)
+        && isValidSourceList(data.sourceLinks, 15)
+        && data.imagePrompt is string && data.imagePrompt.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSharedSnapshot(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 5000
+        && data.answer is string && data.answer.size() >= 1 && data.answer.size() <= 30000
+        && isValidMode(data.mode)
+        && data.createdAt is timestamp;
+    }
+
+    function ownsConversation(conversationId) {
+      return exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && get(/databases/$(database)/documents/conversations/$(conversationId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- /users/{userId} (PII Isolated, Owner + Admin mhdanshadvpdhdc@gmail.com) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().proTier == 'simple'
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'proTier', 'defaultMode', 'defaultLanguage', 'theme', 'ttsVoice', 'responseStyle', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'proTier', 'defaultMode', 'defaultLanguage', 'theme', 'ttsVoice', 'responseStyle', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin mhdanshadvpdhdc@gmail.com promotes or assigns Pro tier
+          (isAdmin()
+            && isValidProTier(incoming().proTier)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['proTier', 'updatedAt']))
+          ||
+          // Tier 2: Owner updates personal preferences (cannot self-promote proTier)
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'defaultMode', 'defaultLanguage', 'theme', 'ttsVoice', 'responseStyle', 'updatedAt']))
+        );
+      allow delete: if isVerifiedEmail() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- /proRequests/{requestId} (Users apply, Admin mhdanshadvpdhdc@gmail.com reviews) ---
+    match /proRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedEmail()
+        && isValidId(requestId)
+        && incoming().keys().hasAll(['userId', 'userEmail', 'userName', 'requestedTier', 'note', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'userEmail', 'userName', 'requestedTier', 'note', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && isValidProRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidProRequest(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'declined']
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().userName == existing().userName
+        && incoming().requestedTier == existing().requestedTier
+        && incoming().note == existing().note
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isVerifiedEmail() && isValidId(requestId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // --- /conversations/{conversationId} ---
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedEmail()
+        && isValidId(conversationId)
+        && incoming().keys().hasAll(['ownerId', 'title', 'mode', 'language', 'pinned', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'title', 'mode', 'language', 'pinned', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt'])
+        && isValidConversation(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(conversationId)
+        && existing().ownerId == request.auth.uid
+        && isValidConversation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mode', 'language', 'pinned', 'messageCount', 'lastMessagePreview', 'updatedAt']);
+      allow delete: if isVerifiedEmail() && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+
+      // --- /conversations/{conversationId}/messages/{messageId} ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && existing().ownerId == request.auth.uid && ownsConversation(conversationId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsConversation(conversationId);
+        allow create: if isVerifiedEmail()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && incoming().keys().hasAll(['ownerId', 'conversationId', 'role', 'content', 'mode', 'language', 'reasoningDepth', 'webSearchUsed', 'attachmentNames', 'sourceLinks', 'imagePrompt', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'conversationId', 'role', 'content', 'mode', 'language', 'reasoningDepth', 'webSearchUsed', 'attachmentNames', 'sourceLinks', 'imagePrompt', 'createdAt'])
+          && isValidMessage(incoming(), conversationId)
+          && incoming().createdAt == request.time
+          && ownsConversation(conversationId);
+        allow update: if isVerifiedEmail()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid
+          && isValidMessage(incoming(), conversationId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().conversationId == existing().conversationId
+          && incoming().role == existing().role
+          && incoming().createdAt == existing().createdAt
+          && ownsConversation(conversationId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'sourceLinks']);
+        allow delete: if isVerifiedEmail() && isValidId(conversationId) && isValidId(messageId) && existing().ownerId == request.auth.uid && ownsConversation(conversationId);
+      }
+    }
+
+    // --- /sharedSnapshots/{shareId} (No PII, Link-Only Get, No List) ---
+    match /sharedSnapshots/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if false;
+      allow create: if isVerifiedEmail()
+        && isValidId(shareId)
+        && incoming().keys().hasAll(['ownerId', 'title', 'question', 'answer', 'mode', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'title', 'question', 'answer', 'mode', 'createdAt'])
+        && isValidSharedSnapshot(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedEmail() && isValidId(shareId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
