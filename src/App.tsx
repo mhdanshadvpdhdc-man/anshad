@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
+import { auth, googleProvider } from './firebase';
 import {
   clearAllLocalData,
   createLocalConversation,
@@ -15,6 +24,7 @@ import {
   replaceConversationMessages,
   saveConversationRevision,
   saveLocalMessage,
+  setActiveStorageUser,
   updateLocalConversation,
   updateLocalProfile,
 } from './services/localStore';
@@ -33,6 +43,7 @@ import type {
 } from './types/app';
 import { normalizeProTier } from './utils/proTiers';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LandingGate } from './components/LandingGate';
 import { Sidebar } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { QuizModal } from './components/QuizModal';
@@ -53,19 +64,32 @@ function resolveInitialDark(): boolean {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 }
 
+function isInsideIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 function HikmahApp() {
   const [shareId, setShareId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('share');
   });
 
-  const [bootReady, setBootReady] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorKind, setAuthErrorKind] = useState<'popup-blocked' | 'unauthorized-domain' | 'other' | null>(null);
+
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isDark, setIsDark] = useState<boolean>(resolveInitialDark);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth >= 1024);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [loadingConversations, setLoadingConversations] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -105,10 +129,26 @@ function HikmahApp() {
     }
   }, []);
 
-  // Load local IndexedDB workspace immediately — zero login required
+  // Require Google Sign-In before entering workspace; load isolated IndexedDB per user UID
   useEffect(() => {
-    let active = true;
-    (async () => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setActiveStorageUser(null);
+        setProfile(null);
+        setConversations([]);
+        setRevisions([]);
+        setStorageStats(null);
+        setActiveConversationId(null);
+        setMessages([]);
+        setActiveTier('simple');
+        return;
+      }
+
+      setActiveStorageUser(nextUser.uid);
+      setLoadingConversations(true);
       try {
         const [prof, convs, allRevs, stats] = await Promise.all([
           getLocalProfile(),
@@ -116,28 +156,128 @@ function HikmahApp() {
           listRevisions(),
           getStorageStats(),
         ]);
-        if (!active) return;
-        const userTier = normalizeProTier(prof.proTier);
-        setProfile({ ...prof, proTier: userTier });
-        setActiveTier(userTier);
+        const seededProfile: UserProfile = {
+          ...prof,
+          uid: nextUser.uid,
+          displayName: prof.displayName === 'Scholar' ? (nextUser.displayName || nextUser.email?.split('@')[0] || 'Scholar') : prof.displayName,
+          email: nextUser.email || prof.email,
+          proTier: normalizeProTier(prof.proTier),
+        };
+        setProfile(seededProfile);
+        setActiveTier(seededProfile.proTier);
         setConversations(convs);
         setRevisions(allRevs);
         setStorageStats(stats);
-        if (prof.theme === 'dark') setIsDark(true);
-        else if (prof.theme === 'light') setIsDark(false);
+        if (seededProfile.theme === 'dark') setIsDark(true);
+        else if (seededProfile.theme === 'light') setIsDark(false);
       } catch (err) {
-        console.error('Failed to load local workspace:', err);
+        console.error('Failed to load workspace storage:', err);
       } finally {
-        if (active) {
-          setLoadingConversations(false);
-          setBootReady(true);
-        }
+        setLoadingConversations(false);
       }
-    })();
+    });
+    return unsub;
+  }, []);
+
+  // Resolve Google Sign-In redirect results when returning to the app
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code && code !== 'auth/null-user') {
+        setAuthErrorKind('other');
+        setAuthError(
+          'Redirect sign-in could not finish in this browser. Open Hikmah AI in a new tab and try Continue with Google again.',
+        );
+      }
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  const handleRedirectSignIn = async () => {
+    const redirectPromise = signInWithRedirect(auth, googleProvider);
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthErrorKind(null);
+    try {
+      await redirectPromise;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else {
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Redirect sign-in could not open inside this view. Open Hikmah AI in a new tab to sign in with Google.',
+        );
+      }
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignIn = async () => {
+    // Call signInWithPopup synchronously before state updates so browsers preserve the click gesture
+    const popupPromise = signInWithPopup(auth, googleProvider);
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthErrorKind(null);
+    try {
+      await popupPromise;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthErrorKind('other');
+        setAuthError('Sign-in was cancelled. Click Continue with Google to try again.');
+      } else if (code === 'auth/popup-blocked') {
+        if (!isInsideIframe()) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch {
+            // Fall through to helpful recovery instructions
+          }
+        }
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Pop-up was blocked by your browser. Allow pop-ups for this site and retry, or open Hikmah AI directly in a new tab to sign in.',
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthErrorKind('other');
+        setAuthError('Network error while connecting to Google Sign-In. Check your connection and try again.');
+      } else {
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Google sign-in could not be completed in this window. Try opening Hikmah AI in a new tab or using redirect sign-in.',
+        );
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setSettingsOpen(false);
+  };
 
   const handleSelectConversation = async (id: string) => {
     setActiveConversationId(id);
@@ -161,9 +301,11 @@ function HikmahApp() {
   const handleToggleTheme = () => {
     const nextDark = !isDark;
     setIsDark(nextDark);
-    const nextTheme: ThemePreference = nextDark ? 'dark' : 'light';
-    setProfile((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
-    void updateLocalProfile({ theme: nextTheme }).catch(() => undefined);
+    if (user) {
+      const nextTheme: ThemePreference = nextDark ? 'dark' : 'light';
+      setProfile((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
+      void updateLocalProfile({ theme: nextTheme }).catch(() => undefined);
+    }
   };
 
   const handleConversationCreated = (conv: Conversation) => {
@@ -261,7 +403,7 @@ function HikmahApp() {
     responseStyle: ResponseStyle;
   }) => {
     const next = await updateLocalProfile(updates);
-    setProfile(next);
+    setProfile({ ...next, email: user?.email || next.email });
     if (updates.theme === 'dark') setIsDark(true);
     else if (updates.theme === 'light') setIsDark(false);
     else {
@@ -349,7 +491,7 @@ function HikmahApp() {
       listRevisions(),
       getStorageStats(),
     ]);
-    setProfile(prof);
+    setProfile({ ...prof, email: user?.email || prof.email });
     setActiveTier(normalizeProTier(prof.proTier));
     setConversations(convs);
     setRevisions(allRevs);
@@ -381,12 +523,26 @@ function HikmahApp() {
     );
   }
 
-  if (!bootReady) {
+  if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300">
         <Loader2 className="w-5 h-5 animate-spin text-teal-700 dark:text-teal-400 mr-2.5" />
-        <span className="text-sm font-medium">Opening Hikmah AI…</span>
+        <span className="text-sm font-medium">Loading Hikmah AI…</span>
       </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LandingGate
+        onSignIn={handleSignIn}
+        onRedirectSignIn={handleRedirectSignIn}
+        signingIn={signingIn}
+        authError={authError}
+        authErrorKind={authErrorKind}
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
+      />
     );
   }
 
@@ -402,7 +558,7 @@ function HikmahApp() {
         onCloseMobile={() => {
           if (window.innerWidth < 1024) setSidebarOpen(false);
         }}
-        profile={profile}
+        user={user}
         activeTier={activeTier}
         revisionCount={revisions.length}
         conversations={conversations}
@@ -424,6 +580,7 @@ function HikmahApp() {
           setSettingsOpen(true);
           void refreshRevisions();
         }}
+        onSignOut={() => void handleSignOut()}
       />
 
       <ChatWorkspace
@@ -482,6 +639,7 @@ function HikmahApp() {
 
       <SettingsModal
         open={settingsOpen}
+        userEmail={user.email || 'Google Account'}
         profile={profile}
         storageStats={storageStats}
         onClose={() => setSettingsOpen(false)}
@@ -489,6 +647,7 @@ function HikmahApp() {
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onClearAllHistory={handleClearAllHistory}
+        onSignOut={() => void handleSignOut()}
       />
     </div>
   );

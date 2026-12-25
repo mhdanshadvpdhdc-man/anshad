@@ -31,7 +31,7 @@ import {
 } from '../utils/revisions';
 import { normalizeProTier } from '../utils/proTiers';
 
-const DB_NAME = 'hikmah-ai-db';
+const DEFAULT_DB_NAME = 'hikmah-ai-db';
 const DB_VERSION = 1;
 const STORE_META = 'meta';
 const STORE_CONVERSATIONS = 'conversations';
@@ -42,6 +42,9 @@ const PROFILE_KEY = 'workspace-profile';
 
 export const LOCAL_OWNER_ID = 'local-workspace';
 
+let activeOwnerId = LOCAL_OWNER_ID;
+let activeDbName = DEFAULT_DB_NAME;
+
 function makeDocId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
@@ -49,9 +52,9 @@ function makeDocId(prefix: string): string {
 
 function defaultProfile(): UserProfile {
   return {
-    uid: LOCAL_OWNER_ID,
-    displayName: 'Local Workspace',
-    email: 'Stored on this device · Revisions enabled',
+    uid: activeOwnerId,
+    displayName: 'Scholar',
+    email: 'Saved locally · Revisions enabled',
     proTier: 'simple',
     defaultMode: 'normal',
     defaultLanguage: 'auto',
@@ -74,15 +77,32 @@ const memory = {
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
+export function setActiveStorageUser(uid: string | null): void {
+  const safeUid = uid ? uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96) : '';
+  const nextOwner = safeUid || LOCAL_OWNER_ID;
+  const nextDbName = safeUid ? `${DEFAULT_DB_NAME}-${safeUid}` : DEFAULT_DB_NAME;
+  if (nextDbName === activeDbName && nextOwner === activeOwnerId) return;
+
+  activeOwnerId = nextOwner;
+  activeDbName = nextDbName;
+  dbPromise = null;
+  memory.profile = defaultProfile();
+  memory.conversations.clear();
+  memory.messages.clear();
+  memory.revisions.clear();
+  memory.shares.clear();
+}
+
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
     return Promise.resolve(null);
   }
   if (dbPromise) return dbPromise;
 
+  const targetName = activeDbName;
   dbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      const req = indexedDB.open(targetName, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_META)) {

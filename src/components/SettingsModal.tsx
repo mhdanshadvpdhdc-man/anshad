@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Database, Download, Trash2, Upload, X } from 'lucide-react';
+import { Database, Download, LogOut, Trash2, Upload, X } from 'lucide-react';
 import type {
   AiModeId,
   LanguageCode,
@@ -13,6 +13,7 @@ import { AI_MODES, LANGUAGE_OPTIONS, RESPONSE_STYLES, TTS_VOICES } from '../util
 
 interface SettingsModalProps {
   open: boolean;
+  userEmail: string;
   profile: UserProfile | null;
   storageStats: StorageStats | null;
   onClose: () => void;
@@ -27,10 +28,12 @@ interface SettingsModalProps {
   onExportBackup: () => Promise<void>;
   onImportBackup: (file: File) => Promise<void>;
   onClearAllHistory: () => Promise<void>;
+  onSignOut: () => void;
 }
 
 export function SettingsModal({
   open,
+  userEmail,
   profile,
   storageStats,
   onClose,
@@ -38,6 +41,7 @@ export function SettingsModal({
   onExportBackup,
   onImportBackup,
   onClearAllHistory,
+  onSignOut,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [defaultMode, setDefaultMode] = useState<AiModeId>(profile?.defaultMode || 'normal');
@@ -116,7 +120,7 @@ export function SettingsModal({
               Workspace Settings
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              No sign-in required · Saved locally in this browser
+              {userEmail} · Revisions stored locally
             </p>
           </div>
           <button
@@ -325,6 +329,15 @@ export function SettingsModal({
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign out
+            </button>
           </div>
         </form>
       </div>

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
   Check,
-  Database,
   History,
   ImagePlus,
   ListChecks,
+  LogOut,
   Pencil,
   Pin,
   Plus,
@@ -14,7 +14,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { Conversation, ProTier, UserProfile } from '../types/app';
+import type { User } from 'firebase/auth';
+import type { Conversation, ProTier } from '../types/app';
 import { filterConversations, groupConversationsByDate } from '../utils/conversation';
 import { getProTierConfig } from '../utils/proTiers';
 import { ModeIcon } from './ModeIcon';
@@ -22,7 +23,7 @@ import { ModeIcon } from './ModeIcon';
 interface SidebarProps {
   open: boolean;
   onCloseMobile: () => void;
-  profile: UserProfile | null;
+  user: User;
   activeTier: ProTier;
   revisionCount: number;
   conversations: Conversation[];
@@ -38,12 +39,13 @@ interface SidebarProps {
   onOpenProMode: () => void;
   onOpenRevisions: () => void;
   onOpenSettings: () => void;
+  onSignOut: () => void;
 }
 
 export function Sidebar({
   open,
   onCloseMobile,
-  profile,
+  user,
   activeTier,
   revisionCount,
   conversations,
@@ -59,6 +61,7 @@ export function Sidebar({
   onOpenProMode,
   onOpenRevisions,
   onOpenSettings,
+  onSignOut,
 }: SidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -329,18 +332,27 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Local Workspace Footer */}
+        {/* Signed-in Google Account Footer */}
         <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80">
           <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 dark:bg-[#111827]">
-            <div className="w-8 h-8 rounded-full bg-teal-700/15 dark:bg-teal-400/15 text-teal-800 dark:text-teal-300 flex items-center justify-center shrink-0">
-              <Database className="w-4 h-4" />
-            </div>
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'User avatar'}
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-teal-700 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {profile?.displayName || 'Local Workspace'}
+                {user.displayName || 'Account'}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Saved locally · No login
+                {user.email}
               </p>
             </div>
             <button
@@ -350,6 +362,14 @@ export function Sidebar({
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Settings className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
