@@ -121,3 +121,41 @@ export interface SharedSnapshot {
   mode: AiModeId;
   createdAtMs: number;
 }
+
+export type RevisionReason =
+  | 'manual'
+  | 'edit'
+  | 'regenerate'
+  | 'before_restore'
+  | 'auto';
+
+export interface ConversationRevision {
+  id: string;
+  conversationId: string;
+  conversationTitle: string;
+  mode: AiModeId;
+  language: LanguageCode;
+  reason: RevisionReason;
+  label: string;
+  messageCount: number;
+  preview: string;
+  messages: ChatMessage[];
+  createdAtMs: number;
+}
+
+export interface StorageStats {
+  engine: 'indexeddb' | 'memory';
+  conversations: number;
+  messages: number;
+  revisions: number;
+}
+
+export interface LocalBackupBundle {
+  version: 1;
+  exportedAtMs: number;
+  profile: UserProfile | null;
+  conversations: Conversation[];
+  messages: ChatMessage[];
+  revisions: ConversationRevision[];
+}
+

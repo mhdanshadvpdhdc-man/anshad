@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
-import { getSharedSnapshot } from '../services/firestoreService';
+import { getLocalSharedSnapshot } from '../services/localStore';
 import type { SharedSnapshot } from '../types/app';
 import { getModeConfig } from '../utils/modes';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -13,10 +13,10 @@ export function SharedAnswerView({ shareId, onBack }: { shareId: string; onBack:
   useEffect(() => {
     let active = true;
     setLoading(true);
-    getSharedSnapshot(shareId)
+    getLocalSharedSnapshot(shareId)
       .then((res) => {
         if (!active) return;
-        if (!res) setError('This shared answer could not be found.');
+        if (!res) setError('This shared answer was not found in this browser’s local storage.');
         else setSnapshot(res);
       })
       .catch(() => {

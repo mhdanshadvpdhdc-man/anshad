@@ -7,8 +7,8 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  History,
   Image as ImageIcon,
-  Inbox,
   Loader2,
   Mic,
   MicOff,
@@ -26,7 +26,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import type {
   AiModeId,
   AttachmentPayload,
@@ -41,22 +40,22 @@ import { AI_MODES, getModeConfig, LANGUAGE_MAP, LANGUAGE_OPTIONS } from '../util
 import { getProTierConfig } from '../utils/proTiers';
 import { generateConversationTitle, sanitizeSafeUrl } from '../utils/conversation';
 import {
-  createConversation,
-  createSharedSnapshot,
-  saveMessageAndUpdateConversation,
-  updateConversationMeta,
-} from '../services/firestoreService';
+  createLocalConversation,
+  createLocalSharedSnapshot,
+  LOCAL_OWNER_ID,
+  replaceConversationMessages,
+  saveConversationRevision,
+  saveLocalMessage,
+  updateLocalConversation,
+} from '../services/localStore';
 import { streamChatResponse, synthesizeSpeech, transcribeVoice } from '../services/aiClient';
 import { ModeIcon } from './ModeIcon';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface ChatWorkspaceProps {
-  user: User;
   profile: UserProfile | null;
   activeTier: ProTier;
-  isAdmin: boolean;
-  pendingAdminCount: number;
-  incomingNotice?: string | null;
+  currentRevisionCount: number;
   activeConversation: Conversation | null;
   messages: ChatMessage[];
   loadingMessages: boolean;
@@ -65,8 +64,8 @@ interface ChatWorkspaceProps {
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
   onOpenProMode: () => void;
-  onOpenAdminPanel: () => void;
-  onDismissIncomingNotice?: () => void;
+  onOpenRevisions: () => void;
+  onRevisionSaved: () => void;
   onConversationCreated: (conv: Conversation) => void;
   onConversationUpdated: (id: string, patch: Partial<Conversation>) => void;
   onMessagesChange: (updater: (prev: ChatMessage[]) => ChatMessage[]) => void;
@@ -88,12 +87,9 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export function ChatWorkspace({
-  user,
   profile,
   activeTier,
-  isAdmin,
-  pendingAdminCount,
-  incomingNotice,
+  currentRevisionCount,
   activeConversation,
   messages,
   loadingMessages,
@@ -102,8 +98,8 @@ export function ChatWorkspace({
   onToggleSidebar,
   onToggleTheme,
   onOpenProMode,
-  onOpenAdminPanel,
-  onDismissIncomingNotice,
+  onOpenRevisions,
+  onRevisionSaved,
   onConversationCreated,
   onConversationUpdated,
   onMessagesChange,
@@ -183,7 +179,7 @@ export function ChatWorkspace({
     setReasoningDepth(cfg.defaultReasoning);
     if (activeConversation) {
       onConversationUpdated(activeConversation.id, { mode: nextMode });
-      void updateConversationMeta(activeConversation.id, { mode: nextMode }).catch(() => undefined);
+      void updateLocalConversation(activeConversation.id, { mode: nextMode }).catch(() => undefined);
     }
   };
 
@@ -191,7 +187,7 @@ export function ChatWorkspace({
     setLanguage(nextLang);
     if (activeConversation) {
       onConversationUpdated(activeConversation.id, { language: nextLang });
-      void updateConversationMeta(activeConversation.id, { language: nextLang }).catch(() => undefined);
+      void updateLocalConversation(activeConversation.id, { language: nextLang }).catch(() => undefined);
     }
   };
 
@@ -350,8 +346,11 @@ export function ChatWorkspace({
     try {
       if (!conv) {
         const title = generateConversationTitle(cleanPrompt);
-        conv = await createConversation(user.uid, { title, mode, language });
+        conv = await createLocalConversation({ title, mode, language });
         onConversationCreated(conv);
+      } else if (opts?.historyOverride) {
+        // Keep IndexedDB in sync with truncated history when editing/regenerating
+        await replaceConversationMessages(conv.id, opts.historyOverride);
       }
 
       const tempUserId = `temp_user_${Date.now()}`;
@@ -362,7 +361,7 @@ export function ChatWorkspace({
       if (!opts?.skipUserMessageAppend) {
         userMsgLocal = {
           id: tempUserId,
-          ownerId: user.uid,
+          ownerId: LOCAL_OWNER_ID,
           conversationId: conv.id,
           role: 'user',
           content: cleanPrompt,
@@ -379,7 +378,7 @@ export function ChatWorkspace({
 
       const asstMsgPlaceholder: ChatMessage = {
         id: tempAsstId,
-        ownerId: user.uid,
+        ownerId: LOCAL_OWNER_ID,
         conversationId: conv.id,
         role: 'assistant',
         content: '',
@@ -407,10 +406,9 @@ export function ChatWorkspace({
         setAttachments([]);
       }
 
-      // Persist user message to Firestore first
+      // Persist user message to local IndexedDB first
       if (userMsgLocal) {
-        const savedUser = await saveMessageAndUpdateConversation(
-          user.uid,
+        const savedUser = await saveLocalMessage(
           conv.id,
           {
             role: 'user',
@@ -470,8 +468,7 @@ export function ChatWorkspace({
       });
 
       const finalText = result.text.trim() || 'No response received. Please try rephrasing your question.';
-      const savedAsst = await saveMessageAndUpdateConversation(
-        user.uid,
+      const savedAsst = await saveLocalMessage(
         conv.id,
         {
           role: 'assistant',
@@ -481,6 +478,7 @@ export function ChatWorkspace({
           reasoningDepth,
           webSearchUsed: webSearch,
           sourceLinks: result.sources,
+          thoughtSummary: result.thoughtSummary,
         },
         nextCountBase + (userMsgLocal ? 2 : 1),
       );
@@ -488,7 +486,7 @@ export function ChatWorkspace({
       onMessagesChange((prev) =>
         prev.map((m) =>
           m.id === tempAsstId
-            ? { ...savedAsst, thoughtSummary: result.thoughtSummary, isStreaming: false }
+            ? { ...savedAsst, isStreaming: false }
             : m,
         ),
       );
@@ -522,10 +520,18 @@ export function ChatWorkspace({
     abortRef.current?.abort();
   };
 
-  const handleRegenerate = (asstIndex: number) => {
+  const handleRegenerate = async (asstIndex: number) => {
     if (streaming) return;
     const prevUserIdx = asstIndex - 1;
     if (prevUserIdx < 0 || messages[prevUserIdx].role !== 'user') return;
+    if (activeConversation && messages.length > 0) {
+      await saveConversationRevision({
+        conversation: activeConversation,
+        messages,
+        reason: 'regenerate',
+      }).catch(() => undefined);
+      onRevisionSaved();
+    }
     const prompt = messages[prevUserIdx].content;
     const priorHistory = messages.slice(0, asstIndex);
     void runPrompt(prompt, {
@@ -535,10 +541,18 @@ export function ChatWorkspace({
     });
   };
 
-  const handleCommitEdit = (msgIndex: number) => {
+  const handleCommitEdit = async (msgIndex: number) => {
     const clean = editingText.trim();
     if (!clean || streaming) return;
     setEditingMsgId(null);
+    if (activeConversation && messages.length > 0) {
+      await saveConversationRevision({
+        conversation: activeConversation,
+        messages,
+        reason: 'edit',
+      }).catch(() => undefined);
+      onRevisionSaved();
+    }
     const prior = messages.slice(0, msgIndex);
     void runPrompt(clean, { historyOverride: prior, attachmentsOverride: [] });
   };
@@ -557,15 +571,15 @@ export function ChatWorkspace({
     const answerMsg = messages[asstIndex];
     const questionMsg = asstIndex > 0 ? messages[asstIndex - 1] : null;
     try {
-      const shareId = await createSharedSnapshot(user.uid, {
+      const snap = await createLocalSharedSnapshot({
         title: activeConversation?.title || generateConversationTitle(questionMsg?.content || 'Shared Answer'),
         question: questionMsg?.content || 'Question',
         answer: answerMsg.content,
         mode: answerMsg.mode,
       });
-      const url = `${window.location.origin}/?share=${encodeURIComponent(shareId)}`;
+      const url = `${window.location.origin}/?share=${encodeURIComponent(snap.id)}`;
       await navigator.clipboard.writeText(url).catch(() => undefined);
-      showToast('Share link copied to clipboard.');
+      showToast('Local share link copied.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to create share link.');
     }
@@ -605,22 +619,20 @@ export function ChatWorkspace({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdminPanel}
-              aria-label={`Receive Requests${pendingAdminCount > 0 ? `: ${pendingAdminCount} pending` : ''}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/35 text-xs font-medium text-amber-900 dark:text-amber-200 hover:border-amber-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Inbox className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">Receive Requests</span>
-              {pendingAdminCount > 0 && (
-                <span className="font-mono tabular-nums text-[11px] font-semibold">
-                  ({pendingAdminCount})
-                </span>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenRevisions}
+            aria-label={`Revisions${currentRevisionCount > 0 ? `: ${currentRevisionCount} saved` : ''}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <History className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+            <span className="hidden md:inline">Revisions</span>
+            {currentRevisionCount > 0 && (
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                ({currentRevisionCount})
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -662,37 +674,6 @@ export function ChatWorkspace({
           </button>
         </div>
       </header>
-
-      {isAdmin && incomingNotice && (
-        <div
-          role="status"
-          className="shrink-0 px-4 sm:px-6 py-2 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/70 flex items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Inbox className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate font-medium">{incomingNotice}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenAdminPanel}
-              className="px-2.5 py-1 rounded-md bg-amber-800 hover:bg-amber-900 dark:bg-amber-700 dark:hover:bg-amber-600 text-white font-medium cursor-pointer"
-            >
-              Review
-            </button>
-            {onDismissIncomingNotice && (
-              <button
-                type="button"
-                onClick={onDismissIncomingNotice}
-                aria-label="Dismiss incoming request notice"
-                className="p-1 text-amber-800 dark:text-amber-200 hover:opacity-75 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Main Message Stream */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">

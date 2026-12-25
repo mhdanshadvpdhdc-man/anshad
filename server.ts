@@ -1,10 +1,8 @@
 import express from 'express';
 import dotenv from 'dotenv';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 import {
   buildLanguageInstruction,
@@ -18,24 +16,6 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// Read Firebase projectId strictly from firebase-applet-config.json for ID token verification
-let firebaseProjectId = process.env.FIREBASE_PROJECT_ID || '';
-try {
-  const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  if (fs.existsSync(cfgPath)) {
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
-    if (parsed?.projectId && typeof parsed.projectId === 'string') {
-      firebaseProjectId = parsed.projectId;
-    }
-  }
-} catch {
-  // Keep env fallback
-}
-
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
-);
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -52,40 +32,33 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-interface AuthedRequest extends express.Request {
-  userId?: string;
-}
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 45;
 
-async function requireFirebaseAuth(
-  req: AuthedRequest,
+function rateLimitAi(
+  req: express.Request,
   res: express.Response,
   next: express.NextFunction,
-): Promise<void> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Please sign in with Google to use Hikmah AI.' });
-    return;
+): void {
+  const ip = (req.ip || req.socket.remoteAddress || 'local').slice(0, 64);
+  const now = Date.now();
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    rateBuckets.set(ip, bucket);
   }
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token || !firebaseProjectId) {
-    res.status(401).json({ error: 'Authentication could not be verified.' });
-    return;
-  }
-
-  try {
-    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${firebaseProjectId}`,
-      audience: firebaseProjectId,
-    });
-    if (!payload.sub) {
-      res.status(401).json({ error: 'Invalid authentication token.' });
-      return;
+  bucket.count += 1;
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) {
+      if (now >= v.resetAt) rateBuckets.delete(k);
     }
-    req.userId = payload.sub;
-    next();
-  } catch {
-    res.status(401).json({ error: 'Your session expired. Please sign in again.' });
   }
+  if (bucket.count > RATE_LIMIT_MAX_REQUESTS) {
+    res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+    return;
+  }
+  next();
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -236,7 +209,7 @@ async function startServer() {
   });
 
   // --- Streaming Chat Endpoint ---
-  app.post('/api/ai/chat', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ai/chat', rateLimitAi, async (req, res) => {
     const parsed = chatRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid chat request payload.' });
@@ -373,7 +346,7 @@ async function startServer() {
     language: z.string().max(16).default('en-US'),
   });
 
-  app.post('/api/ai/tts', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ai/tts', rateLimitAi, async (req, res) => {
     const parsed = ttsSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid TTS request.' });
@@ -441,7 +414,7 @@ async function startServer() {
     mimeType: z.string().min(3).max(80),
   });
 
-  app.post('/api/ai/transcribe', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ai/transcribe', rateLimitAi, async (req, res) => {
     const parsed = transcribeSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid audio payload.' });
@@ -483,7 +456,7 @@ async function startServer() {
     language: LANG_ENUM.default('en'),
   });
 
-  app.post('/api/ai/quiz', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ai/quiz', rateLimitAi, async (req, res) => {
     const parsed = quizSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Please provide a valid quiz topic.' });
@@ -542,7 +515,7 @@ async function startServer() {
     aspectRatio: z.enum(['1:1', '4:3', '16:9', '3:4', '9:16']).default('1:1'),
   });
 
-  app.post('/api/ai/image', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/ai/image', rateLimitAi, async (req, res) => {
     const parsed = imageSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Please enter a valid image description.' });

@@ -1,4 +1,3 @@
-import { auth } from '../firebase';
 import type {
   AiModeId,
   AttachmentPayload,
@@ -12,14 +11,8 @@ import type {
 } from '../types/app';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in with Google to continue.');
-  }
-  const token = await user.getIdToken();
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
   };
 }
 

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { LogOut, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Database, Download, Trash2, Upload, X } from 'lucide-react';
 import type {
   AiModeId,
   LanguageCode,
   ResponseStyle,
+  StorageStats,
   ThemePreference,
   TtsVoice,
   UserProfile,
@@ -13,6 +14,7 @@ import { AI_MODES, LANGUAGE_OPTIONS, RESPONSE_STYLES, TTS_VOICES } from '../util
 interface SettingsModalProps {
   open: boolean;
   profile: UserProfile | null;
+  storageStats: StorageStats | null;
   onClose: () => void;
   onSave: (updates: {
     displayName: string;
@@ -22,17 +24,20 @@ interface SettingsModalProps {
     ttsVoice: TtsVoice;
     responseStyle: ResponseStyle;
   }) => Promise<void>;
+  onExportBackup: () => Promise<void>;
+  onImportBackup: (file: File) => Promise<void>;
   onClearAllHistory: () => Promise<void>;
-  onSignOut: () => void;
 }
 
 export function SettingsModal({
   open,
   profile,
+  storageStats,
   onClose,
   onSave,
+  onExportBackup,
+  onImportBackup,
   onClearAllHistory,
-  onSignOut,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [defaultMode, setDefaultMode] = useState<AiModeId>(profile?.defaultMode || 'normal');
@@ -43,6 +48,8 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open && profile) {
@@ -54,6 +61,7 @@ export function SettingsModal({
       setResponseStyle(profile.responseStyle);
       setConfirmClear(false);
       setSavedMsg(null);
+      setErrorMsg(null);
     }
   }, [open, profile]);
 
@@ -63,6 +71,7 @@ export function SettingsModal({
     e.preventDefault();
     setSaving(true);
     setSavedMsg(null);
+    setErrorMsg(null);
     try {
       await onSave({
         displayName: displayName.trim() || profile.displayName,
@@ -72,10 +81,24 @@ export function SettingsModal({
         ttsVoice,
         responseStyle,
       });
-      setSavedMsg('Settings saved.');
+      setSavedMsg('Settings saved locally.');
       setTimeout(() => setSavedMsg(null), 2200);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    setSavedMsg(null);
+    try {
+      await onImportBackup(file);
+      setSavedMsg('Backup imported successfully.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to import backup file.');
     }
   };
 
@@ -84,15 +107,17 @@ export function SettingsModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Account and personal settings"
+        aria-label="Workspace settings and local storage"
         className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-xl overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Personal Settings
+              Workspace Settings
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{profile.email}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No sign-in required · Saved locally in this browser
+            </p>
           </div>
           <button
             type="button"
@@ -107,7 +132,7 @@ export function SettingsModal({
         <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-5">
           <div>
             <label htmlFor="pref-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Display name
+              Workspace name
             </label>
             <input
               id="pref-name"
@@ -214,7 +239,51 @@ export function SettingsModal({
             </div>
           </div>
 
-          {savedMsg && <p className="text-xs font-medium text-teal-700 dark:text-teal-400">{savedMsg}</p>}
+          {/* Local Storage & Revision Backup */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+              <Database className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+              <span>Local Storage &amp; Revision Backup</span>
+            </div>
+
+            {storageStats && (
+              <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                {storageStats.conversations} chats · {storageStats.messages} messages · {storageStats.revisions} saved revisions
+                {' · '}
+                {storageStats.engine === 'indexeddb' ? 'IndexedDB' : 'Temporary memory'}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void onExportBackup()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export backup</span>
+              </button>
+
+              <input
+                ref={importRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handleImportFile(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => importRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import backup</span>
+              </button>
+            </div>
+          </div>
+
+          {errorMsg && <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">{errorMsg}</p>}
+          {savedMsg && <p role="status" className="text-xs font-medium text-teal-700 dark:text-teal-400">{savedMsg}</p>}
 
           <button
             type="submit"
@@ -232,7 +301,7 @@ export function SettingsModal({
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 hover:text-red-700 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Delete all conversations
+                Delete all conversations &amp; revisions
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -256,15 +325,6 @@ export function SettingsModal({
                 </button>
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Sign out
-            </button>
           </div>
         </form>
       </div>

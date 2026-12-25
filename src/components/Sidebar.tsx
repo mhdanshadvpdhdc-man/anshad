@@ -1,21 +1,20 @@
 import { useState } from 'react';
 import {
   Check,
+  Database,
+  History,
   ImagePlus,
   ListChecks,
-  LogOut,
   Pencil,
   Pin,
   Plus,
   Search,
   Settings,
-  ShieldCheck,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
-import type { Conversation, ProTier } from '../types/app';
+import type { Conversation, ProTier, UserProfile } from '../types/app';
 import { filterConversations, groupConversationsByDate } from '../utils/conversation';
 import { getProTierConfig } from '../utils/proTiers';
 import { ModeIcon } from './ModeIcon';
@@ -23,10 +22,9 @@ import { ModeIcon } from './ModeIcon';
 interface SidebarProps {
   open: boolean;
   onCloseMobile: () => void;
-  user: User;
+  profile: UserProfile | null;
   activeTier: ProTier;
-  isAdmin: boolean;
-  pendingAdminCount: number;
+  revisionCount: number;
   conversations: Conversation[];
   activeConversationId: string | null;
   loadingList: boolean;
@@ -38,18 +36,16 @@ interface SidebarProps {
   onOpenQuiz: () => void;
   onOpenImageStudio: () => void;
   onOpenProMode: () => void;
-  onOpenAdminPanel: () => void;
+  onOpenRevisions: () => void;
   onOpenSettings: () => void;
-  onSignOut: () => void;
 }
 
 export function Sidebar({
   open,
   onCloseMobile,
-  user,
+  profile,
   activeTier,
-  isAdmin,
-  pendingAdminCount,
+  revisionCount,
   conversations,
   activeConversationId,
   loadingList,
@@ -61,9 +57,8 @@ export function Sidebar({
   onOpenQuiz,
   onOpenImageStudio,
   onOpenProMode,
-  onOpenAdminPanel,
+  onOpenRevisions,
   onOpenSettings,
-  onSignOut,
 }: SidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -174,24 +169,22 @@ export function Sidebar({
             </span>
           </button>
 
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenAdminPanel();
-                onCloseMobile();
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-xs font-medium hover:border-amber-500 transition-colors cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Admin Panel</span>
-              </span>
-              {pendingAdminCount > 0 && (
-                <span className="text-[11px] font-mono tabular-nums">{pendingAdminCount} pending</span>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              onOpenRevisions();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600/50 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+              <span>Revisions</span>
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {revisionCount} saved
+            </span>
+          </button>
 
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -336,27 +329,18 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Account Footer */}
+        {/* Local Workspace Footer */}
         <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80">
           <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 dark:bg-[#111827]">
-            {user.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName || 'User avatar'}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-teal-700 text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
-              </div>
-            )}
+            <div className="w-8 h-8 rounded-full bg-teal-700/15 dark:bg-teal-400/15 text-teal-800 dark:text-teal-300 flex items-center justify-center shrink-0">
+              <Database className="w-4 h-4" />
+            </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {user.displayName || 'Account'}
+                {profile?.displayName || 'Local Workspace'}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {user.email}
+                Saved locally · No login
               </p>
             </div>
             <button
@@ -366,14 +350,6 @@ export function Sidebar({
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Settings className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onSignOut}
-              aria-label="Sign out"
-              className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
