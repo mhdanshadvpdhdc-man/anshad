@@ -1,13 +1,36 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, type UserCredential } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope(DRIVE_SCOPE);
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// In-memory only: never persist OAuth access tokens to localStorage/sessionStorage
+let cachedDriveAccessToken: string | null = null;
+
+export function captureDriveAccessToken(result: UserCredential): string | null {
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedDriveAccessToken = credential.accessToken;
+    return cachedDriveAccessToken;
+  }
+  return null;
+}
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',

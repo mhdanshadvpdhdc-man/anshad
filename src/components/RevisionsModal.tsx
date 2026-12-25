@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  CloudUpload,
   History,
   Loader2,
   RotateCcw,
@@ -20,8 +21,11 @@ interface RevisionsModalProps {
   hasMessages: boolean;
   revisions: ConversationRevision[];
   loading: boolean;
+  driveConnected: boolean;
+  driveBusy: boolean;
   onClose: () => void;
   onSaveSnapshot: (label: string) => Promise<void>;
+  onBackupToDrive: () => Promise<void>;
   onRestoreRevision: (revision: ConversationRevision) => Promise<void>;
   onDeleteRevision: (revisionId: string) => Promise<void>;
 }
@@ -32,8 +36,11 @@ export function RevisionsModal({
   hasMessages,
   revisions,
   loading,
+  driveConnected,
+  driveBusy,
   onClose,
   onSaveSnapshot,
+  onBackupToDrive,
   onRestoreRevision,
   onDeleteRevision,
 }: RevisionsModalProps) {
@@ -95,6 +102,16 @@ export function RevisionsModal({
     }
   };
 
+  const handleDriveBackup = async () => {
+    setFeedback(null);
+    try {
+      await onBackupToDrive();
+      setFeedback('Backup saved to your Google Drive folder "Hikmah AI Backups".');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to back up to Google Drive.');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
       <div
@@ -111,18 +128,29 @@ export function RevisionsModal({
                 Revision History
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Automatic snapshots stored locally in IndexedDB · Up to 200 versions per chat
+                Up to 200 versions per chat · Local IndexedDB with Google Drive backup
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close revisions"
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={driveBusy}
+              onClick={() => void handleDriveBackup()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-600 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              {driveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />}
+              <span className="hidden sm:inline">{driveConnected ? 'Back up to Drive' : 'Connect Drive'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close revisions"
+              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Save Snapshot + Tabs */}

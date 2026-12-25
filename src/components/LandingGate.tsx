@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AI_MODES, LANGUAGE_OPTIONS } from '../utils/modes';
 import { ModeIcon } from './ModeIcon';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 interface LandingGateProps {
   onSignIn: () => Promise<void>;
@@ -112,11 +113,14 @@ function AuthErrorBox({
 }) {
   const [copied, setCopied] = useState(false);
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
-  const showRecovery = authErrorKind === 'popup-blocked';
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+  const showPopupRecovery = authErrorKind === 'popup-blocked';
+  const showDomainRecovery = authErrorKind === 'unauthorized-domain';
 
-  const handleCopyLink = async () => {
+  const handleCopy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(currentUrl);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -131,7 +135,38 @@ function AuthErrorBox({
     >
       <p className="leading-relaxed">{authError}</p>
 
-      {showRecovery && (
+      {showDomainRecovery && (
+        <div className="space-y-2 pt-0.5">
+          <ol className="list-decimal list-inside text-xs space-y-1 text-red-800/90 dark:text-red-200/90">
+            <li>Open Firebase Authentication Settings using the button below.</li>
+            <li>Scroll to <strong>Authorized domains</strong> and click <strong>Add domain</strong>.</li>
+            <li>Paste <strong>{currentHost || 'your domain'}</strong>, save, and refresh this page.</li>
+          </ol>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <a
+              href={firebaseAuthSettingsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span>Open Firebase Auth Settings</span>
+            </a>
+            {currentHost && (
+              <button
+                type="button"
+                onClick={() => void handleCopy(currentHost)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 hover:border-teal-600 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
+                <span>{copied ? 'Domain copied' : 'Copy domain'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showPopupRecovery && (
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <a
             href={currentUrl}
@@ -154,7 +189,7 @@ function AuthErrorBox({
 
           <button
             type="button"
-            onClick={() => void handleCopyLink()}
+            onClick={() => void handleCopy(currentUrl)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300/80 dark:border-red-800/80 text-red-800 dark:text-red-200 hover:bg-red-100/70 dark:hover:bg-red-900/40 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}

@@ -2,13 +2,28 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
+import {
+  auth,
+  captureDriveAccessToken,
+  clearDriveAccessToken,
+  getDriveAccessToken,
+  googleProvider,
+} from './firebase';
+import {
+  deleteDriveBackup,
+  downloadDriveBackup,
+  DriveAuthError,
+  listDriveBackups,
+  uploadDriveBackup,
+  type DriveBackupFile,
+} from './services/driveBackup';
 import {
   clearAllLocalData,
   createLocalConversation,
@@ -106,6 +121,12 @@ function HikmahApp() {
 
   const [activeTier, setActiveTier] = useState<ProTier>('simple');
 
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveBackups, setDriveBackups] = useState<DriveBackupFile[]>([]);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<string | null>(null);
+  const [driveError, setDriveError] = useState<string | null>(null);
+
   // Sync Tailwind v4 class-based dark mode
   useEffect(() => {
     const root = document.documentElement;
@@ -136,6 +157,11 @@ function HikmahApp() {
       setAuthReady(true);
 
       if (!nextUser) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+        setDriveBackups([]);
+        setDriveStatus(null);
+        setDriveError(null);
         setActiveStorageUser(null);
         setProfile(null);
         setConversations([]);
@@ -182,21 +208,27 @@ function HikmahApp() {
   // Resolve Google Sign-In redirect results when returning to the app
   useEffect(() => {
     let active = true;
-    getRedirectResult(auth).catch((err) => {
-      if (!active) return;
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/unauthorized-domain') {
-        setAuthErrorKind('unauthorized-domain');
-        setAuthError(
-          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
-        );
-      } else if (code && code !== 'auth/null-user') {
-        setAuthErrorKind('other');
-        setAuthError(
-          'Redirect sign-in could not finish in this browser. Open Hikmah AI in a new tab and try Continue with Google again.',
-        );
-      }
-    });
+    getRedirectResult(auth)
+      .then((result) => {
+        if (!active || !result) return;
+        const token = captureDriveAccessToken(result);
+        if (token) setDriveConnected(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthErrorKind('unauthorized-domain');
+          setAuthError(
+            `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+          );
+        } else if (code && code !== 'auth/null-user') {
+          setAuthErrorKind('other');
+          setAuthError(
+            'Redirect sign-in could not finish in this browser. Open Hikmah AI in a new tab and try Continue with Google again.',
+          );
+        }
+      });
     return () => {
       active = false;
     };
@@ -233,7 +265,12 @@ function HikmahApp() {
     setAuthError(null);
     setAuthErrorKind(null);
     try {
-      await popupPromise;
+      const result = await popupPromise;
+      const token = captureDriveAccessToken(result);
+      if (token) {
+        setDriveConnected(true);
+        setDriveError(null);
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/cancelled-popup-request') {
@@ -275,6 +312,11 @@ function HikmahApp() {
   };
 
   const handleSignOut = async () => {
+    clearDriveAccessToken();
+    setDriveConnected(false);
+    setDriveBackups([]);
+    setDriveStatus(null);
+    setDriveError(null);
     await signOut(auth);
     setSettingsOpen(false);
   };
@@ -510,6 +552,147 @@ function HikmahApp() {
     setStorageStats(stats);
   };
 
+  const handleRefreshDrive = useCallback(async (tokenOverride?: string) => {
+    const token = tokenOverride || getDriveAccessToken();
+    if (!token) {
+      setDriveConnected(false);
+      return;
+    }
+    setDriveBusy(true);
+    setDriveError(null);
+    try {
+      const files = await listDriveBackups(token);
+      setDriveBackups(files);
+      setDriveConnected(true);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+      }
+      setDriveError(err instanceof Error ? err.message : 'Unable to load Google Drive backups.');
+    } finally {
+      setDriveBusy(false);
+    }
+  }, []);
+
+  const ensureDriveToken = async (): Promise<string> => {
+    const existing = getDriveAccessToken();
+    if (existing) return existing;
+    if (!auth.currentUser) {
+      throw new Error('Please sign in with Google first.');
+    }
+    const result = await reauthenticateWithPopup(auth.currentUser, googleProvider);
+    const token = captureDriveAccessToken(result);
+    if (!token) {
+      throw new Error('Google Drive permission was not granted. Please try again.');
+    }
+    setDriveConnected(true);
+    return token;
+  };
+
+  const handleConnectDrive = async () => {
+    setDriveBusy(true);
+    setDriveError(null);
+    setDriveStatus(null);
+    try {
+      const token = await ensureDriveToken();
+      const files = await listDriveBackups(token);
+      setDriveBackups(files);
+      setDriveStatus('Google Drive connected.');
+      setTimeout(() => setDriveStatus(null), 2500);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked') {
+        setDriveError('Pop-up was blocked by your browser. Allow pop-ups and try Connect Google Drive again.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setDriveError('Google Drive connection was cancelled.');
+      } else {
+        setDriveError(err instanceof Error ? err.message : 'Could not connect Google Drive.');
+      }
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleUploadDriveBackup = async () => {
+    setDriveBusy(true);
+    setDriveError(null);
+    setDriveStatus(null);
+    try {
+      const token = await ensureDriveToken();
+      const bundle = await exportLocalBackup();
+      const uploaded = await uploadDriveBackup(token, bundle);
+      setDriveBackups((prev) => [uploaded, ...prev.filter((f) => f.id !== uploaded.id)]);
+      setDriveStatus(`Saved "${uploaded.name}" to Google Drive.`);
+      setTimeout(() => setDriveStatus(null), 3500);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+      }
+      const message = err instanceof Error ? err.message : 'Could not upload backup to Google Drive.';
+      setDriveError(message);
+      throw err;
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleRestoreDriveBackup = async (file: DriveBackupFile) => {
+    setDriveBusy(true);
+    setDriveError(null);
+    setDriveStatus(null);
+    try {
+      const token = await ensureDriveToken();
+      const rawJson = await downloadDriveBackup(token, file.id);
+      await importLocalBackup(rawJson);
+      const [prof, convs, allRevs, stats] = await Promise.all([
+        getLocalProfile(),
+        listLocalConversations(),
+        listRevisions(),
+        getStorageStats(),
+      ]);
+      setProfile({ ...prof, email: user?.email || prof.email });
+      setActiveTier(normalizeProTier(prof.proTier));
+      setConversations(convs);
+      setRevisions(allRevs);
+      setStorageStats(stats);
+      setActiveConversationId(null);
+      setMessages([]);
+      setDriveStatus(`Restored "${file.name}" from Google Drive.`);
+      setTimeout(() => setDriveStatus(null), 3500);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+      }
+      setDriveError(err instanceof Error ? err.message : 'Could not restore backup from Google Drive.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDeleteDriveBackup = async (file: DriveBackupFile) => {
+    setDriveBusy(true);
+    setDriveError(null);
+    setDriveStatus(null);
+    try {
+      const token = await ensureDriveToken();
+      await deleteDriveBackup(token, file.id);
+      setDriveBackups((prev) => prev.filter((f) => f.id !== file.id));
+      setDriveStatus(`Deleted "${file.name}" from Google Drive.`);
+      setTimeout(() => setDriveStatus(null), 3000);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+      }
+      setDriveError(err instanceof Error ? err.message : 'Could not delete backup from Google Drive.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
   // Public shared snapshot route
   if (shareId) {
     return (
@@ -579,6 +762,9 @@ function HikmahApp() {
         onOpenSettings={() => {
           setSettingsOpen(true);
           void refreshRevisions();
+          if (getDriveAccessToken()) {
+            void handleRefreshDrive();
+          }
         }}
         onSignOut={() => void handleSignOut()}
       />
@@ -631,8 +817,13 @@ function HikmahApp() {
         hasMessages={messages.length > 0}
         revisions={revisions}
         loading={loadingRevisions}
+        driveConnected={driveConnected}
+        driveBusy={driveBusy}
         onClose={() => setRevisionsOpen(false)}
         onSaveSnapshot={handleSaveSnapshot}
+        onBackupToDrive={async () => {
+          await handleUploadDriveBackup();
+        }}
         onRestoreRevision={handleRestoreRevision}
         onDeleteRevision={handleDeleteRevision}
       />
@@ -642,8 +833,22 @@ function HikmahApp() {
         userEmail={user.email || 'Google Account'}
         profile={profile}
         storageStats={storageStats}
+        driveConnected={driveConnected}
+        driveBackups={driveBackups}
+        driveBusy={driveBusy}
+        driveStatus={driveStatus}
+        driveError={driveError}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
+        onConnectDrive={handleConnectDrive}
+        onRefreshDrive={async () => {
+          await handleRefreshDrive();
+        }}
+        onUploadDriveBackup={async () => {
+          await handleUploadDriveBackup().catch(() => undefined);
+        }}
+        onRestoreDriveBackup={handleRestoreDriveBackup}
+        onDeleteDriveBackup={handleDeleteDriveBackup}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onClearAllHistory={handleClearAllHistory}
