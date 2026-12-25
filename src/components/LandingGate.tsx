@@ -1,12 +1,25 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpen, Globe2, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  Copy,
+  ExternalLink,
+  Globe2,
+  Lock,
+  Moon,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react';
 import { AI_MODES, LANGUAGE_OPTIONS } from '../utils/modes';
 import { ModeIcon } from './ModeIcon';
 
 interface LandingGateProps {
   onSignIn: () => Promise<void>;
+  onRedirectSignIn: () => Promise<void>;
   signingIn: boolean;
   authError: string | null;
+  authErrorKind: 'popup-blocked' | 'unauthorized-domain' | 'other' | null;
   isDark: boolean;
   onToggleTheme: () => void;
 }
@@ -86,7 +99,82 @@ function ResilientImage({ src, alt, className }: { src: string; alt: string; cla
   );
 }
 
-export function LandingGate({ onSignIn, signingIn, authError, isDark, onToggleTheme }: LandingGateProps) {
+function AuthErrorBox({
+  authError,
+  authErrorKind,
+  signingIn,
+  onRedirectSignIn,
+}: {
+  authError: string;
+  authErrorKind: 'popup-blocked' | 'unauthorized-domain' | 'other' | null;
+  signingIn: boolean;
+  onRedirectSignIn: () => Promise<void>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
+  const showRecovery = authErrorKind === 'popup-blocked';
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div
+      role="alert"
+      className="mt-5 max-w-xl rounded-xl border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 px-4 py-3.5 text-sm text-red-800 dark:text-red-200 space-y-3"
+    >
+      <p className="leading-relaxed">{authError}</p>
+
+      {showRecovery && (
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <a
+            href={currentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium transition-colors whitespace-nowrap"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <span>Open in new tab</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={() => void onRedirectSignIn()}
+            disabled={signingIn}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 hover:border-teal-600 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <span>Try redirect sign-in</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyLink()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300/80 dark:border-red-800/80 text-red-800 dark:text-red-200 hover:bg-red-100/70 dark:hover:bg-red-900/40 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
+            <span>{copied ? 'Link copied' : 'Copy link'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LandingGate({
+  onSignIn,
+  onRedirectSignIn,
+  signingIn,
+  authError,
+  authErrorKind,
+  isDark,
+  onToggleTheme,
+}: LandingGateProps) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100 transition-colors">
       {/* Strict 3-zone Top Bar Contract */}
@@ -168,12 +256,12 @@ export function LandingGate({ onSignIn, signingIn, authError, isDark, onToggleTh
               </div>
 
               {authError && (
-                <div
-                  role="alert"
-                  className="mt-5 max-w-xl rounded-lg border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300"
-                >
-                  {authError}
-                </div>
+                <AuthErrorBox
+                  authError={authError}
+                  authErrorKind={authErrorKind}
+                  signingIn={signingIn}
+                  onRedirectSignIn={onRedirectSignIn}
+                />
               )}
 
               <div className="mt-8 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
@@ -349,6 +437,14 @@ export function LandingGate({ onSignIn, signingIn, authError, isDark, onToggleTh
                   <GoogleMark />
                   <span>{signingIn ? 'Opening Google Sign-In…' : 'Sign in with Google to enter Hikmah AI'}</span>
                 </button>
+                {authError && (
+                  <AuthErrorBox
+                    authError={authError}
+                    authErrorKind={authErrorKind}
+                    signingIn={signingIn}
+                    onRedirectSignIn={onRedirectSignIn}
+                  />
+                )}
               </div>
             </div>
           </div>

@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import {
@@ -52,6 +59,14 @@ function resolveInitialDark(): boolean {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 }
 
+function isInsideIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 function HikmahApp() {
   const [shareId, setShareId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -63,6 +78,7 @@ function HikmahApp() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorKind, setAuthErrorKind] = useState<'popup-blocked' | 'unauthorized-domain' | 'other' | null>(null);
 
   const [isDark, setIsDark] = useState<boolean>(resolveInitialDark);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth >= 1024);
@@ -150,6 +166,29 @@ function HikmahApp() {
     return unsub;
   }, []);
 
+  // Resolve Google Sign-In redirect results when returning to the app
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code && code !== 'auth/null-user') {
+        setAuthErrorKind('other');
+        setAuthError(
+          'Redirect sign-in could not finish in this browser. Open Hikmah AI in a new tab and try Continue with Google again.',
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Persist admin receive-requests preference
   useEffect(() => {
     try {
@@ -211,19 +250,72 @@ function HikmahApp() {
     }
   };
 
-  const handleSignIn = async () => {
+  const handleRedirectSignIn = async () => {
+    const redirectPromise = signInWithRedirect(auth, googleProvider);
     setSigningIn(true);
     setAuthError(null);
+    setAuthErrorKind(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await redirectPromise;
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else {
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Redirect sign-in could not open inside this view. Open Hikmah AI in a new tab to sign in with Google.',
+        );
+      }
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignIn = async () => {
+    // Call signInWithPopup synchronously before state updates so browsers preserve the click gesture
+    const popupPromise = signInWithPopup(auth, googleProvider);
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthErrorKind(null);
+    try {
+      await popupPromise;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/cancelled-popup-request') {
+        return;
+      }
       if (code === 'auth/popup-closed-by-user') {
+        setAuthErrorKind('other');
         setAuthError('Sign-in was cancelled. Click Continue with Google to try again.');
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+        if (!isInsideIframe()) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch {
+            // Fall through to helpful recovery instructions
+          }
+        }
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Pop-up was blocked by your browser. Allow pop-ups for this site and retry, or open Hikmah AI directly in a new tab to sign in.',
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthErrorKind('unauthorized-domain');
+        setAuthError(
+          `This domain (${window.location.hostname}) is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthErrorKind('other');
+        setAuthError('Network error while connecting to Google Sign-In. Check your connection and try again.');
       } else {
-        setAuthError('Google sign-in could not be completed. Please try again.');
+        setAuthErrorKind('popup-blocked');
+        setAuthError(
+          'Google sign-in could not be completed in this window. Try opening Hikmah AI in a new tab or using redirect sign-in.',
+        );
       }
     } finally {
       setSigningIn(false);
@@ -441,8 +533,10 @@ function HikmahApp() {
     return (
       <LandingGate
         onSignIn={handleSignIn}
+        onRedirectSignIn={handleRedirectSignIn}
         signingIn={signingIn}
         authError={authError}
+        authErrorKind={authErrorKind}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
       />
