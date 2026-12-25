@@ -22,7 +22,9 @@ import type {
   UserProfile,
 } from '../types/app';
 import type { DriveBackupFile } from '../services/driveBackup';
+import { exportLocalBackup } from '../services/localStore';
 import { AI_MODES, LANGUAGE_OPTIONS, RESPONSE_STYLES, TTS_VOICES } from '../utils/modes';
+import { TeraBoxSection } from './TeraBoxSection';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '—';
@@ -482,6 +484,8 @@ export function SettingsModal({
                 </p>
               )}
             </div>
+
+            <TeraBoxSection active={open} buildBackupBundle={exportLocalBackup} />
           </div>
 
           {errorMsg && <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">{errorMsg}</p>}

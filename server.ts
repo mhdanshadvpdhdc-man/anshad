@@ -1,4 +1,6 @@
 import express from 'express';
+import cookieParser from 'cookie-parser';
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -13,6 +15,26 @@ import {
 } from './src/utils/modes';
 import { getProTierConfig } from './src/utils/proTiers';
 import type { AiModeId, LanguageCode, ProTier, ReasoningDepth, ResponseStyle, SourceLink } from './src/types/app';
+import {
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteTeraBoxSession,
+  getRedirectUri,
+  getTeraBoxSession,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveTeraBoxSession,
+} from './server/oauthHelpers';
+import {
+  buildTeraBoxAuthorizeUrl,
+  deleteTeraBoxBackup,
+  exchangeTeraBoxCode,
+  getTeraBoxConfig,
+  listTeraBoxBackups,
+  uploadTeraBoxBackup,
+} from './server/terabox';
 
 dotenv.config();
 
@@ -259,9 +281,179 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '20mb' }));
+  app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'hikmah-ai' });
+  });
+
+  // --- TeraBox Open Platform OAuth & Storage Routes ---
+  const TERABOX_SESSION_COOKIE_BASE = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+  const TERABOX_STATE_COOKIE_BASE = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  app.get('/api/terabox/status', (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    res.json({
+      configured: Boolean(getTeraBoxConfig()),
+      connected: Boolean(getTeraBoxSession(sid)),
+      callbackUrl: getRedirectUri('/auth/callback'),
+    });
+  });
+
+  app.get('/api/terabox/auth/url', (_req, res) => {
+    const cfg = getTeraBoxConfig();
+    if (!cfg) {
+      res.status(500).json({
+        error: 'TeraBox credentials are not configured yet. Set TERABOX_CLIENT_ID, TERABOX_CLIENT_SECRET, and TERABOX_PRIVATE_SECRET in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const { state, nonce } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...TERABOX_STATE_COOKIE_BASE,
+      maxAge: 10 * 60 * 1000,
+    });
+    const url = buildTeraBoxAuthorizeUrl(cfg, getRedirectUri('/auth/callback'), state);
+    res.json({ url });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, TERABOX_STATE_COOKIE_BASE);
+
+    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, error || 'Invalid or expired OAuth state'));
+      return;
+    }
+
+    const cfg = getTeraBoxConfig();
+    if (!cfg) {
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'TeraBox credentials are not configured'));
+      return;
+    }
+
+    try {
+      const sessionData = await exchangeTeraBoxCode(cfg, code, getRedirectUri('/auth/callback'));
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveTeraBoxSession(sessionId, sessionData);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...TERABOX_SESSION_COOKIE_BASE,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      console.error('TeraBox OAuth callback error:', err);
+      res
+        .status(500)
+        .type('html')
+        .send(
+          renderOAuthCallbackHtml(
+            false,
+            err instanceof Error ? err.message : 'TeraBox token exchange failed',
+          ),
+        );
+    }
+  });
+
+  app.post('/api/terabox/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    deleteTeraBoxSession(sid);
+    res.clearCookie(SESSION_COOKIE_NAME, TERABOX_SESSION_COOKIE_BASE);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/terabox/backups', async (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getTeraBoxSession(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Please connect your TeraBox account first.' });
+      return;
+    }
+    try {
+      const backups = await listTeraBoxBackups(session);
+      res.json({ backups });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not load TeraBox backups.',
+      });
+    }
+  });
+
+  app.post('/api/terabox/backups', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getTeraBoxSession(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Please connect your TeraBox account first.' });
+      return;
+    }
+    const bundle = (req.body as { bundle?: unknown })?.bundle;
+    if (!bundle || typeof bundle !== 'object') {
+      res.status(400).json({ error: 'Invalid backup bundle payload.' });
+      return;
+    }
+    try {
+      const backup = await uploadTeraBoxBackup(session, JSON.stringify(bundle));
+      res.json({ backup });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not upload backup to TeraBox.',
+      });
+    }
+  });
+
+  app.delete('/api/terabox/backups', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getTeraBoxSession(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Please connect your TeraBox account first.' });
+      return;
+    }
+    const remotePath = (req.body as { path?: unknown })?.path;
+    if (typeof remotePath !== 'string' || !remotePath.startsWith('/Hikmah AI Backups/')) {
+      res.status(400).json({ error: 'Invalid TeraBox backup file path.' });
+      return;
+    }
+    try {
+      await deleteTeraBoxBackup(session, remotePath);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not delete TeraBox backup.',
+      });
+    }
   });
 
   // --- Streaming Chat Endpoint ---
